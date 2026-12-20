@@ -1,39 +1,26 @@
 #!/bin/bash
-#*****************************************************************
-# File: listener_clear_env.sh                                    *
-# Created: 2019-08-08 Kevin LaRoche                              *
-# Purpose: Listener Clear                                        *
-# History:  For Linux Single home                                *
-# Usage: ./listener_clear_env.sh > listener_clear_env.log 2>&1   *
-#*****************************************************************
-set -e
-#**********************************************************
-#Set Environment                                          *
-#**********************************************************
-. oraenv <<EOF
-TEST
-EOF
-LOGFILEPATH=($(find /u01 -iname "listener*.log" 2>/dev/null | head -n1))
-LOGFILE=$(basename "$LOGFILEPATH")
-CURRENT_LSNR=$(cat $ORACLE_HOME/network/admin/listener.ora | grep '^LISTENER' |egrep -v 'SID|ADR|#' |cut -d"=" -f1 | sort -u)
-echo "Logfile for ${HOSTNAME} is at ${LOGFILEPATH}"
-echo "Listener is ${CURRENT_LSNR}"
-
-lsnrctl <<EOF
-set current_listener $CURRENT_LSNR
-set log_status off
+# 2026-12-20 v2: Preview by default. Validate listener and path and restore logging on failure.
+# Requires Oracle environment and Bash. Usage: bash LogRotate.txt [--apply] LISTENER /absolute/listener.log
+set -eu
+apply=false
+if [[ ${1:-} == --apply ]]; then apply=true; shift; fi
+[[ $# == 2 && $1 =~ ^[a-zA-Z0-9_]+$ && $2 == /* && -f $2 && ! -L $2 ]] || exit 2
+listener=$1
+file=$2
+dest="$file.$(date +%Y%m%d%H%M%S)"
+[[ ! -e $dest && ! -L $dest ]] || exit 1
+printf 'Rotate %s to %s for %s\n' "$file" "$dest" "$listener"
+$apply || exit 0
+command -v lsnrctl >/dev/null
+logging() {
+    lsnrctl <<EOF
+set current_listener $listener
+set log_status $1
 exit
 EOF
-
-mv ${LOGFILEPATH}  ${LOGFILEPATH}.old
-
-echo "Renamed " $LOGFILE to $LOGFILE.old
-
-lsnrctl <<EOF
-set current_listener $CURRENT_LSNR
-set log_status on
-exit
-EOF
-DATESTAMP=$(date +"%Y-%B-%d %T %p")
-echo "finished listener logs for ${HOSTNAME} at ${DATESTAMP}"
-
+}
+trap 'logging on' EXIT
+logging off
+mv -- "$file" "$dest"
+logging on
+trap - EXIT
